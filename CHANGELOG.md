@@ -7,6 +7,8 @@ Add new entries to the top of the "Unreleased" section.
 
 ## Unreleased
 
+## v0.12.0 (2026-12-10)
+
 ### Added
 
 - Links to the [documentation](https://devpod.curityio.net/) show a preview image when shared in Slack or on social
