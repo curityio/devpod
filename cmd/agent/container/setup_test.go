@@ -393,3 +393,54 @@ func TestInRepository(t *testing.T) {
 	writeFile(t, filepath.Join(target, "unseen", ".git", "HEAD"), "")
 	assert.Assert(t, skip(filepath.Join(target, "unseen", "file")))
 }
+
+func TestRefreshBuildInfoOfNewBuildContext(t *testing.T) {
+	workspaceMount, _, client := newHost(t)
+	// the devcontainer.json that was fetched builds from a folder that is new
+	buildFolder := filepath.Join(".devcontainer", "v2", "context", config.DevPodContextFeatureFolder)
+	buildInfoDir := filepath.Join(workspaceMount.Target, buildFolder)
+	writeFile(t, filepath.Join(workspaceMount.Target, ".devcontainer", "devcontainer.json"), "{}")
+
+	// the workspace folder is left as it is while the host has no build files
+	err := refreshBuildInfo(context.Background(), client, workspaceMount, buildInfoDir, log.Discard)
+	assert.ErrorContains(t, err, "stream build folder")
+	entries, err := os.ReadDir(filepath.Join(workspaceMount.Target, ".devcontainer"))
+	assert.NilError(t, err)
+	assert.Equal(t, len(entries), 1)
+
+	writeFile(t, filepath.Join(workspaceMount.Source, buildFolder, "Dockerfile-with-features"), "FROM new")
+
+	err = refreshBuildInfo(context.Background(), client, workspaceMount, buildInfoDir, log.Discard)
+
+	assert.NilError(t, err)
+	assert.Equal(t, readFile(t, filepath.Join(buildInfoDir, "Dockerfile-with-features")), "FROM new")
+	entries, err = os.ReadDir(filepath.Join(workspaceMount.Target, ".devcontainer"))
+	assert.NilError(t, err)
+	assert.Equal(t, len(entries), 2)
+}
+
+func TestRefreshBuildInfoOfNewBuildContextBehindLink(t *testing.T) {
+	workspaceMount, _, client := newHost(t)
+	buildFolder := filepath.Join(".devcontainer", "v2", config.DevPodContextFeatureFolder)
+	writeFile(t, filepath.Join(workspaceMount.Source, buildFolder, "Dockerfile-with-features"), "FROM new")
+	outside := t.TempDir()
+	assert.NilError(t, os.Symlink(outside, filepath.Join(workspaceMount.Target, ".devcontainer")))
+
+	err := refreshBuildInfo(context.Background(), client, workspaceMount, filepath.Join(workspaceMount.Target, buildFolder), log.Discard)
+
+	assert.ErrorContains(t, err, "leads out of the workspace folder")
+	entries, err := os.ReadDir(outside)
+	assert.NilError(t, err)
+	assert.Equal(t, len(entries), 0)
+
+	// a link to nowhere is no folder to create the build context in
+	assert.NilError(t, os.Remove(filepath.Join(workspaceMount.Target, ".devcontainer")))
+	assert.NilError(t, os.Symlink(filepath.Join(outside, "missing"), filepath.Join(workspaceMount.Target, ".devcontainer")))
+
+	err = refreshBuildInfo(context.Background(), client, workspaceMount, filepath.Join(workspaceMount.Target, buildFolder), log.Discard)
+
+	assert.ErrorContains(t, err, "resolve build context")
+	entries, err = os.ReadDir(outside)
+	assert.NilError(t, err)
+	assert.Equal(t, len(entries), 0)
+}

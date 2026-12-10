@@ -41,7 +41,8 @@ func StripLevels(levels int) Option {
 // once it is written completely, so that an extraction that is interrupted doesn't leave a part
 // of a file that looks newer the next time, and it keeps its owner. Where the destination has a
 // link in place of a folder of the archive, the link is kept and nothing is extracted through it:
-// what is behind it is not what was extracted there before.
+// what is behind it is not what was extracted there before. The destination folder itself can be
+// a link, as it is the caller's choice of where to extract.
 func KeepNewer() Option {
 	return func(o *Options) {
 		o.KeepNewer = true

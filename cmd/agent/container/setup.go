@@ -359,7 +359,7 @@ func refreshBuildInfo(ctx context.Context, client tunnel.TunnelClient, workspace
 		return fmt.Errorf("build context %s is not in the workspace folder %s", filepath.Dir(buildInfoDir), workspaceMount.Target)
 	}
 
-	err = buildContextInWorkspaceFolder(workspaceMount.Target, buildInfoDir)
+	existing, err := existingBuildContextFolder(workspaceMount.Target, buildInfoDir)
 	if err != nil {
 		return err
 	}
@@ -372,8 +372,9 @@ func refreshBuildInfo(ctx context.Context, client tunnel.TunnelClient, workspace
 		return fmt.Errorf("init stream build folder: %w", err)
 	}
 
-	// the old files stay if the new ones don't arrive
-	newDir, err := os.MkdirTemp(filepath.Dir(buildInfoDir), config.DevPodContextFeatureFolder+"-*")
+	// The old files stay if the new ones don't arrive, and so does the workspace folder: a build context
+	// that is new is only created for files that did.
+	newDir, err := os.MkdirTemp(existing, config.DevPodContextFeatureFolder+"-*")
 	if err != nil {
 		return err
 	}
@@ -387,6 +388,10 @@ func refreshBuildInfo(ctx context.Context, client tunnel.TunnelClient, workspace
 		return fmt.Errorf("stream build folder: %w", err)
 	}
 
+	err = os.MkdirAll(filepath.Dir(buildInfoDir), 0o755)
+	if err != nil {
+		return err
+	}
 	err = os.RemoveAll(buildInfoDir)
 	if err != nil {
 		return err
@@ -394,24 +399,42 @@ func refreshBuildInfo(ctx context.Context, client tunnel.TunnelClient, workspace
 	return os.Rename(newDir, buildInfoDir)
 }
 
-// buildContextInWorkspaceFolder returns an error unless the folder of buildInfoDir really is in the workspace
-// folder: the workspace folder is the user's, and a link in it could lead the setup, which runs as root, to
-// replace a folder somewhere else.
-func buildContextInWorkspaceFolder(workspaceFolder, buildInfoDir string) error {
+// existingBuildContextFolder returns the build context that buildInfoDir is in, or the nearest folder above it
+// that exists if the workspace folder doesn't have the build context yet, as when the devcontainer.json that
+// was just read uses a new one. It returns an error unless that folder really is in the workspace folder: the
+// workspace folder is the user's, and a link in it could lead the setup, which runs as root, to replace a
+// folder somewhere else. The folders that are missing below it can't be links.
+func existingBuildContextFolder(workspaceFolder, buildInfoDir string) (string, error) {
 	buildContext := filepath.Dir(buildInfoDir)
 	realWorkspaceFolder, err := filepath.EvalSymlinks(workspaceFolder)
 	if err != nil {
-		return fmt.Errorf("resolve workspace folder: %w", err)
+		return "", fmt.Errorf("resolve workspace folder: %w", err)
 	}
-	realBuildContext, err := filepath.EvalSymlinks(buildContext)
+
+	existing := buildContext
+	for {
+		_, err := os.Lstat(existing)
+		if err == nil {
+			break
+		} else if !os.IsNotExist(err) {
+			return "", fmt.Errorf("build context: %w", err)
+		}
+		parent := filepath.Dir(existing)
+		if parent == existing {
+			return "", fmt.Errorf("build context %s: %w", buildContext, err)
+		}
+		existing = parent
+	}
+
+	realExisting, err := filepath.EvalSymlinks(existing)
 	if err != nil {
-		return fmt.Errorf("resolve build context: %w", err)
+		return "", fmt.Errorf("resolve build context: %w", err)
 	}
-	rel, err := filepath.Rel(realWorkspaceFolder, realBuildContext)
+	rel, err := filepath.Rel(realWorkspaceFolder, realExisting)
 	if err != nil || !filepath.IsLocal(rel) {
-		return fmt.Errorf("build context %s leads out of the workspace folder %s", buildContext, workspaceFolder)
+		return "", fmt.Errorf("build context %s leads out of the workspace folder %s", buildContext, workspaceFolder)
 	}
-	return nil
+	return existing, nil
 }
 
 func dockerlessBuild(
